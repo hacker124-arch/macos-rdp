@@ -30,6 +30,9 @@ jobs:
           nasm -f bin -o bin/core.bin tests/core.asm
           ./QuantumVMEngine.exe bin/core.bin 0x7C00 | tee out.txt
           grep -q "CORE OK" out.txt
+          nasm -f bin -o bin/wide.bin tests/wide.asm
+          ./QuantumVMEngine.exe bin/wide.bin 0x7C00 | tee out2.txt
+          grep -q "WIDE OK" out2.txt
 
       - uses: actions/upload-artifact@v4
         with:

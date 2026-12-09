@@ -2,8 +2,8 @@
 # Flags are compared only where the Intel manual defines them (the mask in gen.py).
 import json, os, subprocess, sys
 
-FUZZ = '/home/claude/quantum_vm_engine/fuzz'
-NEW = '/home/claude/quantum_vm_engine/quantum_vm_engine'
+FUZZ = '/home/claude/macos-rdp/quantum_vm_engine/fuzz'
+NEW = '/home/claude/macos-rdp/quantum_vm_engine/quantum_vm_engine'
 OLD = '/tmp/claude-0/old_engine/qvm_soft'
 LOG = 0x4000
 

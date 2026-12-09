@@ -173,5 +173,5 @@ print('\n'.join(out))
 
 # the masks for the Python side, one line per flag entry: address mask
 import json
-with open(f'/home/claude/quantum_vm_engine/fuzz/meta_{seed}.json', 'w') as f:
+with open(f'/home/claude/macos-rdp/quantum_vm_engine/fuzz/meta_{seed}.json', 'w') as f:
     json.dump({'length': length, 'log': log, 'what': what}, f)

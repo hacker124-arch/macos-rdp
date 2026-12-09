@@ -51,3 +51,11 @@ Building on Windows
   MinGW g++ (with -static, so no extra DLLs are needed):
     sh build.sh exe
   This makes QuantumVMEngine.exe. Stage 1 has not been built or run on Windows yet.
+
+Stage 2 (32-bit operands and addresses)
+---------------------------------------
+- Registers and addresses are 32 bits. Real mode still defaults to 16-bit, so stage 1 programs behave as before.
+- 0x66 switches the operand size and 0x67 switches the address size for one instruction.
+- tests/wide.asm checks the 32-bit forms (arithmetic, multiply and divide, extensions, addressing with SIB, push/pop, string copy).
+- Fuzz comparison against the older engine: 2000 programs x 300 operations, 0 mismatches (fuzz/campaign32.log).
+- Not yet: protected mode, paging, interrupts from devices, 64-bit mode.
