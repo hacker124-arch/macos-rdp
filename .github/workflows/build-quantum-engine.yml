@@ -1,0 +1,35 @@
+name: build-quantum-engine
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc nasm
+
+      - name: Build QuantumVMEngine.exe
+        shell: msys2 {0}
+        working-directory: quantum_vm_engine
+        run: g++ -std=c++17 -O2 -Wall -Wextra -static -o QuantumVMEngine.exe main.cpp cpu.cpp
+
+      - name: Test on Windows
+        shell: msys2 {0}
+        working-directory: quantum_vm_engine
+        run: |
+          mkdir -p bin
+          nasm -f bin -o bin/core.bin tests/core.asm
+          ./QuantumVMEngine.exe bin/core.bin 0x7C00 | tee out.txt
+          grep -q "CORE OK" out.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuantumVMEngine
+          path: quantum_vm_engine/QuantumVMEngine.exe
