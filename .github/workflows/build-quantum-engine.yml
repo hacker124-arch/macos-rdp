@@ -2,6 +2,8 @@ name: build-quantum-engine
 
 on:
   workflow_dispatch:
+  push:
+    branches: [quantum-engine-stage1]
 
 jobs:
   build:
