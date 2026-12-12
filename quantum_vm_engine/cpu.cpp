@@ -22,12 +22,15 @@ Cpu::Cpu(Bus& b) : bus(b) {}
 
 void Cpu::reset(uint16_t cs, uint16_t startIp) {
     for (auto& x : r) x = 0;
+    cr0 = 0;  // real mode first, so the code segment loads as real mode
+    gdtBase = gdtLimit = 0;
+    addrMask = 0xFFFFFu;
+    defOp32 = defAd32 = false;
     sreg[ES] = sreg[SS] = sreg[DS] = 0;
-    sreg[CS] = cs;
+    segBase[ES] = segBase[SS] = segBase[DS] = 0;
+    setSreg(CS, cs);
     ip = startIp;
     flags = 0x2;
-    defOp32 = defAd32 = false;
-    addrMask = 0xFFFFFu;
     stopped = false;
     stopReason.clear();
     steps = 0;
@@ -36,7 +39,7 @@ void Cpu::reset(uint16_t cs, uint16_t startIp) {
 // ---- memory and stack -----------------------------------------------------
 
 uint8_t Cpu::fetch8() {
-    const uint8_t v = bus.rd8(lin(sreg[CS], ip));
+    const uint8_t v = bus.rd8(lin(CS, ip));
     ip = (ip + 1) & codeMask();
     return v;
 }
@@ -69,13 +72,38 @@ void Cpu::wrN(uint32_t a, int w, uint32_t v) {
     for (int i = 0; i < w / 8; ++i) bus.wr8((a + uint32_t(i)) & addrMask, uint8_t(v >> (8 * i)));
 }
 
+// Loads a segment register. Real mode: base = selector * 16. Protected mode: base comes from the GDT descriptor.
+void Cpu::setSreg(int idx, uint16_t sel) {
+    sreg[idx] = sel;
+    if (!(cr0 & 1u)) {
+        segBase[idx] = uint32_t(sel) << 4;
+        if (idx == CS) defOp32 = defAd32 = false;
+        return;
+    }
+    uint32_t base = 0;
+    bool big = false;
+    const uint32_t off = sel & 0xFFF8u;
+    if (off != 0) {  // a null selector is allowed and has base 0
+        if (off + 7 > gdtLimit) {
+            stop("segment selector is outside the GDT");
+            return;
+        }
+        const uint32_t d = gdtBase + off;
+        base = uint32_t(bus.rd8(d + 2)) | (uint32_t(bus.rd8(d + 3)) << 8) |
+               (uint32_t(bus.rd8(d + 4)) << 16) | (uint32_t(bus.rd8(d + 7)) << 24);
+        big = (bus.rd8(d + 6) & 0x40u) != 0;
+    }
+    segBase[idx] = base;
+    if (idx == CS) defOp32 = defAd32 = big;
+}
+
 void Cpu::push(uint32_t v, int w) {
     setSP(getSP() - uint32_t(w / 8));
-    wrN(lin(sreg[SS], getSP()), w, v);
+    wrN(lin(SS, getSP()), w, v);
 }
 
 uint32_t Cpu::pop(int w) {
-    const uint32_t v = rdN(lin(sreg[SS], getSP()), w);
+    const uint32_t v = rdN(lin(SS, getSP()), w);
     setSP(getSP() + uint32_t(w / 8));
     return v;
 }
@@ -153,7 +181,7 @@ Cpu::Operand Cpu::modrm16(int mod, int rm) {
     else if (mod == 2) base += fetch16();
     base &= 0xFFFFu;
     if (segOverride >= 0) seg = segOverride;
-    return Operand{false, 0, lin(sreg[seg], base), base};
+    return Operand{false, 0, lin(seg, base), base};
 }
 
 Cpu::Operand Cpu::modrm32(int mod, int rm) {
@@ -178,7 +206,7 @@ Cpu::Operand Cpu::modrm32(int mod, int rm) {
     if (mod == 1) ea += uint32_t(int32_t(int8_t(fetch8())));
     else if (mod == 2) ea += fetch32();
     if (segOverride >= 0) seg = segOverride;
-    return Operand{false, 0, lin(sreg[seg], ea), ea};
+    return Operand{false, 0, lin(seg, ea), ea};
 }
 
 // ---- flags and arithmetic -------------------------------------------------
@@ -356,7 +384,7 @@ void Cpu::interrupt(uint8_t n, uint32_t returnIp) {
     setFlag(TF, false);
     const uint32_t vec = uint32_t(n) * 4u;
     ip = rdN(vec, 16);
-    sreg[CS] = uint16_t(rdN(vec + 2, 16));
+    setSreg(CS, uint16_t(rdN(vec + 2, 16)));
 }
 
 void Cpu::portIn(uint16_t port, int w) {
@@ -453,12 +481,12 @@ bool Cpu::execute(uint8_t opc, int rep, uint32_t opIp) {
 
     switch (opc) {
         case 0x06: push(sreg[ES], ow()); return true;
-        case 0x07: sreg[ES] = uint16_t(pop(ow())); return true;
+        case 0x07: setSreg(ES, uint16_t(pop(ow()))); return true;
         case 0x0E: push(sreg[CS], ow()); return true;
         case 0x16: push(sreg[SS], ow()); return true;
-        case 0x17: sreg[SS] = uint16_t(pop(ow())); return true;
+        case 0x17: setSreg(SS, uint16_t(pop(ow()))); return true;
         case 0x1E: push(sreg[DS], ow()); return true;
-        case 0x1F: sreg[DS] = uint16_t(pop(ow())); return true;
+        case 0x1F: setSreg(DS, uint16_t(pop(ow()))); return true;
 
         case 0x0F: {  // two-byte opcodes
             const uint8_t op2 = fetch8();
@@ -475,6 +503,38 @@ bool Cpu::execute(uint8_t opc, int rep, uint32_t opIp) {
                 uint32_t v = get(rm, srcW);
                 if (op2 >= 0xBE) v = srcW == 8 ? uint32_t(int32_t(int8_t(v))) : uint32_t(int32_t(int16_t(v)));
                 set(g, ow(), v);
+                return true;
+            }
+            if (op2 == 0x01) {  // group 7: only LGDT is implemented
+                uint8_t rf = 0;
+                const Operand rm = modrm(rf);
+                if (rf == 2 && !rm.isReg) {
+                    gdtLimit = rdN(rm.addr, 16);
+                    const uint32_t base = rdN(rm.addr + 2, 32);
+                    gdtBase = op32 ? base : (base & 0xFFFFFFu);  // 16-bit operand size: 24-bit base
+                    return true;
+                }
+                stopUnsupported(opIp, 0x0F01);
+                return false;
+            }
+            if (op2 == 0x20 || op2 == 0x22) {  // MOV r32,CR0 / MOV CR0,r32
+                const uint8_t m = fetch8();
+                const int reg = (m >> 3) & 7, rm = m & 7;
+                if ((m >> 6) != 3 || reg != 0) {
+                    stopUnsupported(opIp, 0x0F00 | op2);
+                    return false;
+                }
+                if (op2 == 0x20) {
+                    r[rm] = cr0;
+                    return true;
+                }
+                const uint32_t v = r[rm];
+                if (v & 0x80000000u) {
+                    stop("paging (CR0.PG) is not implemented yet");
+                    return false;
+                }
+                cr0 = v;
+                addrMask = (v & 1u) ? 0xFFFFFFFFu : 0xFFFFFu;  // protected mode sees all 32 address bits
                 return true;
             }
             stopUnsupported(opIp, 0x0F00 | op2);
@@ -549,7 +609,7 @@ bool Cpu::execute(uint8_t opc, int rep, uint32_t opIp) {
         case 0x8E: {  // MOV Sw,Ew
             uint8_t regField = 0;
             const Operand rm = modrm(regField);
-            sreg[regField & 3] = uint16_t(get(rm, 16));
+            setSreg(regField & 3, uint16_t(get(rm, 16)));
             return true;
         }
         case 0x8F: {  // POP Ev
@@ -574,7 +634,7 @@ bool Cpu::execute(uint8_t opc, int rep, uint32_t opIp) {
             const uint16_t seg = fetch16();
             push(sreg[CS], ow());
             push(ip, ow());
-            sreg[CS] = seg;
+            setSreg(CS, seg);
             ip = off & codeMask();
             return true;
         }
@@ -611,23 +671,23 @@ bool Cpu::execute(uint8_t opc, int rep, uint32_t opIp) {
             const uint32_t step = (flags & DF) ? (0u - n) : n;
             for (;;) {
                 if (rep && addrReg(CX) == 0) break;
-                const uint16_t seg = dataSeg();
+                const int seg = dataSeg();
                 if (kind == 0xA4) {  // MOVS
-                    wrN(lin(sreg[ES], addrReg(DI)), w, rdN(lin(seg, addrReg(SI)), w));
+                    wrN(lin(ES, addrReg(DI)), w, rdN(lin(seg, addrReg(SI)), w));
                     setAddrReg(SI, addrReg(SI) + step);
                     setAddrReg(DI, addrReg(DI) + step);
                 } else if (kind == 0xA6) {  // CMPS
-                    alu(7, rdN(lin(seg, addrReg(SI)), w), rdN(lin(sreg[ES], addrReg(DI)), w), w);
+                    alu(7, rdN(lin(seg, addrReg(SI)), w), rdN(lin(ES, addrReg(DI)), w), w);
                     setAddrReg(SI, addrReg(SI) + step);
                     setAddrReg(DI, addrReg(DI) + step);
                 } else if (kind == 0xAA) {  // STOS
-                    wrN(lin(sreg[ES], addrReg(DI)), w, getReg(AX, w));
+                    wrN(lin(ES, addrReg(DI)), w, getReg(AX, w));
                     setAddrReg(DI, addrReg(DI) + step);
                 } else if (kind == 0xAC) {  // LODS
                     setReg(AX, w, rdN(lin(seg, addrReg(SI)), w));
                     setAddrReg(SI, addrReg(SI) + step);
                 } else {  // SCAS
-                    alu(7, getReg(AX, w), rdN(lin(sreg[ES], addrReg(DI)), w), w);
+                    alu(7, getReg(AX, w), rdN(lin(ES, addrReg(DI)), w), w);
                     setAddrReg(DI, addrReg(DI) + step);
                 }
                 if (!rep) break;
@@ -667,7 +727,7 @@ bool Cpu::execute(uint8_t opc, int rep, uint32_t opIp) {
             uint8_t regField = 0;
             const Operand rm = modrm(regField);
             setReg(regField, ow(), rdN(rm.addr, ow()));
-            sreg[opc == 0xC4 ? ES : DS] = uint16_t(rdN(rm.addr + uint32_t(ow() / 8), 16));
+            setSreg(opc == 0xC4 ? ES : DS, uint16_t(rdN(rm.addr + uint32_t(ow() / 8), 16)));
             return true;
         }
         case 0xC6:
@@ -687,20 +747,20 @@ bool Cpu::execute(uint8_t opc, int rep, uint32_t opIp) {
         case 0xCA: {  // RETF imm16
             const uint16_t n = fetch16();
             ip = pop(ow()) & codeMask();
-            sreg[CS] = uint16_t(pop(ow()));
+            setSreg(CS, uint16_t(pop(ow())));
             setSP(getSP() + n);
             return true;
         }
         case 0xCB:  // RETF
             ip = pop(ow()) & codeMask();
-            sreg[CS] = uint16_t(pop(ow()));
+            setSreg(CS, uint16_t(pop(ow())));
             return true;
         case 0xCC: interrupt(3, ip); return true;               // INT3
         case 0xCD: interrupt(fetch8(), ip); return true;        // INT imm8
         case 0xCE: if (flags & OF) interrupt(4, ip); return true;  // INTO
         case 0xCF:  // IRET
             ip = pop(ow()) & codeMask();
-            sreg[CS] = uint16_t(pop(ow()));
+            setSreg(CS, uint16_t(pop(ow())));
             popFlags(pop(ow()));
             return true;
 
@@ -766,7 +826,7 @@ bool Cpu::execute(uint8_t opc, int rep, uint32_t opIp) {
             const uint32_t off = op32 ? fetch32() : fetch16();
             const uint16_t seg = fetch16();
             ip = off & codeMask();
-            sreg[CS] = seg;
+            setSreg(CS, seg);
             return true;
         }
         case 0xEB: {  // JMP rel8
@@ -939,7 +999,7 @@ bool Cpu::execute(uint8_t opc, int rep, uint32_t opIp) {
                     const uint16_t seg = uint16_t(rdN(rm.addr + uint32_t(w / 8), 16));
                     push(sreg[CS], w);
                     push(ip, w);
-                    sreg[CS] = seg;
+                    setSreg(CS, seg);
                     ip = off & codeMask();
                     return true;
                 }
@@ -948,7 +1008,7 @@ bool Cpu::execute(uint8_t opc, int rep, uint32_t opIp) {
                     const uint32_t off = rdN(rm.addr, w);
                     const uint16_t seg = uint16_t(rdN(rm.addr + uint32_t(w / 8), 16));
                     ip = off & codeMask();
-                    sreg[CS] = seg;
+                    setSreg(CS, seg);
                     return true;
                 }
                 case 6: push(get(rm, w), w); return true;  // PUSH Ev

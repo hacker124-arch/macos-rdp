@@ -59,3 +59,9 @@ Stage 2 (32-bit operands and addresses)
 - tests/wide.asm checks the 32-bit forms (arithmetic, multiply and divide, extensions, addressing with SIB, push/pop, string copy).
 - Fuzz comparison against the older engine: 2000 programs x 300 operations, 0 mismatches (fuzz/campaign32.log).
 - Not yet: protected mode, paging, interrupts from devices, 64-bit mode.
+
+Stage 2, step 3 (protected mode)
+--------------------------------
+- LGDT, MOV CR0 and MOV r32,CR0 are implemented. Setting CR0.PE switches segment loads to GDT descriptors (base and D bit).
+- tests/protected.asm enters protected mode, runs 32-bit code, and checks a 32-bit store.
+- Not yet: paging (CR0.PG stops the run), privilege checks, segment limits, interrupts in protected mode, 64-bit mode.

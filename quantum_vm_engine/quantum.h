@@ -54,6 +54,10 @@ private:
     };
 
     Bus& bus;
+    uint32_t segBase[4] = {};  // linear base of ES CS SS DS (selector times 16 in real mode)
+    uint32_t gdtBase = 0;
+    uint32_t gdtLimit = 0;
+    uint32_t cr0 = 0;
     int segOverride = -1;
     bool op32 = false;  // operand size of the current instruction
     bool ad32 = false;  // address size of the current instruction
@@ -63,7 +67,8 @@ private:
     uint32_t fetch32();
     uint32_t fetchImm(int w);
     uint32_t codeMask() const { return defAd32 ? 0xFFFFFFFFu : 0xFFFFu; }
-    uint32_t lin(uint16_t seg, uint32_t off) const { return ((uint32_t(seg) << 4) + off) & addrMask; }
+    uint32_t lin(int seg, uint32_t off) const { return (segBase[seg] + off) & addrMask; }
+    void setSreg(int idx, uint16_t sel);
     uint32_t rdN(uint32_t a, int w) const;
     void wrN(uint32_t a, int w, uint32_t v);
     uint32_t stackMask() const { return defAd32 ? 0xFFFFFFFFu : 0xFFFFu; }
@@ -75,7 +80,7 @@ private:
     uint32_t addrMaskNow() const { return ad32 ? 0xFFFFFFFFu : 0xFFFFu; }
     uint32_t addrReg(int i) const { return r[i] & addrMaskNow(); }
     void setAddrReg(int i, uint32_t v);
-    uint16_t dataSeg() const { return segOverride >= 0 ? sreg[segOverride] : sreg[DS]; }
+    int dataSeg() const { return segOverride >= 0 ? segOverride : int(DS); }
 
     uint32_t reg8(int i) const;
     void setReg8(int i, uint32_t v);

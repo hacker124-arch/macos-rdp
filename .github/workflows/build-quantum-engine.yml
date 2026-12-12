@@ -33,6 +33,9 @@ jobs:
           nasm -f bin -o bin/wide.bin tests/wide.asm
           ./QuantumVMEngine.exe bin/wide.bin 0x7C00 | tee out2.txt
           grep -q "WIDE OK" out2.txt
+          nasm -f bin -o bin/protected.bin tests/protected.asm
+          ./QuantumVMEngine.exe bin/protected.bin 0x7C00 | tee out3.txt
+          grep -q "PROTECTED OK" out3.txt
 
       - uses: actions/upload-artifact@v4
         with:
